@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PS4 Fan Control</title>
+<style>
+  body { margin:0; background:#0b1220; color:#e8eefc; font-family:Arial,Helvetica,sans-serif; }
+  .wrap { max-width:900px; margin:0 auto; padding:30px 40px; }
+  h1 { font-size:38px; margin:0 0 6px; }
+  .sub { color:#8da2c9; font-size:20px; margin-bottom:24px; }
+  .card { background:#131c31; border:2px solid #23304f; border-radius:14px; padding:22px 26px; margin-bottom:22px; }
+  .warn { background:#3a1414; border-color:#d33; color:#ffd6d6; font-size:22px; line-height:1.4; }
+  .warn b { color:#ff6b6b; }
+  .big { font-size:80px; font-weight:bold; text-align:center; margin:10px 0; }
+  .bar { height:26px; background:#0b1220; border-radius:13px; overflow:hidden; border:2px solid #23304f; }
+  .fill { height:100%; width:0; background:#3fa9ff; }
+  .fill.hot { background:#ff4d4d; }
+  .row { text-align:center; margin-top:18px; }
+  button { font-size:28px; padding:14px 28px; margin:6px; border:3px solid #2c3b60; border-radius:10px; background:#1b2744; color:#fff; cursor:pointer; }
+  button:focus { outline:none; border-color:#ffd24a; background:#2a3a66; }
+  button.primary { background:#1f6feb; }
+  button.danger { background:#a02020; }
+  button[disabled] { opacity:.35; }
+  .toggle { font-size:24px; display:block; margin:8px 0; }
+  .toggle small { display:block; color:#8da2c9; font-size:18px; margin-top:4px; }
+  .status { text-align:center; font-size:22px; color:#7fe08a; min-height:30px; }
+  #modal { display:none; position:fixed; left:0; top:0; right:0; bottom:0; background:rgba(0,0,0,.85); z-index:9; }
+  #modal .box { margin:12% auto 0; max-width:640px; background:#1a1010; border:3px solid #d33; border-radius:14px; padding:30px; text-align:center; font-size:24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>PS4 Fan Control</h1>
+  <div class="sub">Fan speed settings for GoldHEN</div>
+
+  <div class="card warn">
+    <b>&#9888; WARNING:</b> Changing the fan speed <b>might break your fan</b> or overheat your console.
+    Running the fan too slow can cook the APU. Running it past its limit can wear out or destroy the fan.
+    You use this at your own risk.
+  </div>
+
+  <div class="card">
+    <div style="font-size:22px;color:#8da2c9;text-align:center;">Target fan speed</div>
+    <div class="big"><span id="val">50</span>%</div>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    <div style="text-align:center;color:#8da2c9;font-size:18px;margin-top:8px;">
+      Allowed range: <span id="range"></span>
+    </div>
+    <div class="row">
+      <button id="m10">-10</button>
+      <button id="m1">-1</button>
+      <button id="p1">+1</button>
+      <button id="p10">+10</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <label class="toggle">
+      <input type="checkbox" id="over"> Allow fan to go over speed
+      <small>Unlocks speeds above the safe limit (<span id="safe"></span>%). Might break your fan.</small>
+    </label>
+  </div>
+
+  <div class="row">
+    <button class="primary" id="apply">Apply</button>
+    <button id="reset">Reset to default</button>
+  </div>
+  <div class="status" id="status"></div>
+</div>
+
+<div id="modal">
+  <div class="box">
+    <div style="font-size:60px">&#9888;</div>
+    <p><b>Over-speed mode might break your fan.</b></p>
+    <p>Speeds above <span id="safe2"></span>% can damage the fan or its bearings. Are you sure?</p>
+    <button class="danger" id="yes">Yes, unlock</button>
+    <button id="no">Cancel</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var SAFE_MAX = 80;      // normal ceiling
+  var HARD_MAX = 100;     // ceiling when over-speed is unlocked
+  var MIN = 30;           // floor so the console is never left uncooled
+  var DEFAULT = 50;
+  var KEY = "ps4fan.settings";
+
+  var state = { speed: DEFAULT, over: false };
+
+  function $(id) { return document.getElementById(id); }
+
+  function load() {
+    try {
+      var s = JSON.parse(localStorage.getItem(KEY));
+      if (s && typeof s.speed === "number") { state.speed = s.speed; state.over = !!s.over; }
+    } catch (e) {}
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+  }
+  function maxSpeed() { return state.over ? HARD_MAX : SAFE_MAX; }
+  function clamp() {
+    if (state.speed > maxSpeed()) state.speed = maxSpeed();
+    if (state.speed < MIN) state.speed = MIN;
+  }
+  function render() {
+    clamp();
+    $("val").innerHTML = state.speed;
+    $("fill").style.width = state.speed + "%";
+    $("fill").className = "fill" + (state.speed > SAFE_MAX ? " hot" : "");
+    $("range").innerHTML = MIN + "% - " + maxSpeed() + "%";
+    $("over").checked = state.over;
+    $("safe").innerHTML = SAFE_MAX;
+    $("safe2").innerHTML = SAFE_MAX;
+  }
+  function change(d) { state.speed += d; render(); }
+  function say(msg) { $("status").innerHTML = msg; }
+
+  /*
+   * Hook: this is where the setting would be handed to something that can
+   * actually change the fan. A web page cannot touch fan hardware by itself;
+   * it needs a payload/plugin on the console side. Replace this body with
+   * whatever mechanism you use (for example, sending the value to your own
+   * payload or companion service). Until then it only stores the setting.
+   */
+  function applyFanSettings(cfg) {
+    return false; // return true once a real backend applies it
+  }
+
+  $("m10").onclick = function () { change(-10); };
+  $("m1").onclick  = function () { change(-1); };
+  $("p1").onclick  = function () { change(1); };
+  $("p10").onclick = function () { change(10); };
+
+  $("over").onclick = function () {
+    if (this.checked) {
+      this.checked = false;
+      $("modal").style.display = "block";
+      $("no").focus();
+    } else {
+      state.over = false; render(); save();
+    }
+  };
+  $("yes").onclick = function () {
+    state.over = true; $("modal").style.display = "none"; render(); save();
+    say("Over-speed unlocked. Be careful.");
+  };
+  $("no").onclick = function () { $("modal").style.display = "none"; render(); };
+
+  $("apply").onclick = function () {
+    save();
+    var ok = applyFanSettings({ speed: state.speed, overSpeed: state.over });
+    say(ok ? "Applied " + state.speed + "%"
+           : "Saved " + state.speed + "%. No fan backend connected yet.");
+  };
+  $("reset").onclick = function () {
+    state.speed = DEFAULT; state.over = false; render(); save(); say("Reset to default.");
+  };
+
+  load(); render();
+})();
+</script>
+</body>
+</html>
